@@ -1,0 +1,469 @@
+diff --git a/sources/Application/AppWindow.cpp b/sources/Application/AppWindow.cpp
+index 3127058b..bbac5bde 100644
+--- a/sources/Application/AppWindow.cpp
++++ b/sources/Application/AppWindow.cpp
+@@ -711,7 +711,10 @@ bool AppWindow::onEvent(GUIEvent &event) {
+ 
+   _shouldQuit = false;
+ 
+-  unsigned short v = 1 << event.GetValue();
++  // Only pad events carry a button index; key events carry a character.
++  const bool isPadEvent = event.GetType() == ET_PADBUTTONDOWN ||
++                          event.GetType() == ET_PADBUTTONUP;
++  unsigned short v = isPadEvent ? (1 << event.GetValue()) : 0;
+ 
+   MixerService *sm = MixerService::GetInstance();
+   // TODO(democloid): this causes a deadlock, verify original intent
+@@ -736,6 +739,16 @@ bool AppWindow::onEvent(GUIEvent &event) {
+                                   false);
+     break;
+ 
++  case ET_KEYDOWN:
++    if (_currentView)
++      _currentView->ProcessKey(static_cast<int>(event.GetValue()));
++    break;
++
++  case ET_KEYUP:
++    if (_currentView)
++      _currentView->ProcessKeyUp(static_cast<int>(event.GetValue()));
++    break;
++
+   case ET_SYSQUIT:
+     _shouldQuit = true;
+     break;
+diff --git a/sources/Application/Views/BaseClasses/View.cpp b/sources/Application/Views/BaseClasses/View.cpp
+index 79052425..2dc699c1 100644
+--- a/sources/Application/Views/BaseClasses/View.cpp
++++ b/sources/Application/Views/BaseClasses/View.cpp
+@@ -19,6 +19,7 @@
+ #include "Application/Utils/HelpLegend.h"
+ #include "Application/Utils/char.h"
+ #include "Application/Utils/mathutils.h"
++#include "Application/Views/BaseClasses/KeyInput.h"
+ #include "Application/Views/BaseClasses/PlaybackStatusIndicator.h"
+ #include "Application/Views/RecordView.h"
+ #include "Application/Views/SampleEditorView.h"
+@@ -34,6 +35,7 @@ bool View::initPrivate_ = false;
+ 
+ int View::margin_ = 0;
+ int View::songRowCount_ = 16;
++int View::typedAuditionKey_ = 0;
+ 
+ namespace {
+ BatteryState batteryDisplayState = {
+@@ -465,6 +467,38 @@ void View::ProcessButton(unsigned short mask, unsigned short heldMask,
+     ((AppWindow &)w_).SetDirty();
+ };
+ 
++bool View::ProcessKey(int key) {
++  // Dialogs are driven by the buttons only.
++  if (modalView_) {
++    return false;
++  }
++  const bool handled = ProcessKeyInput(key);
++  if (isDirty_)
++    ((AppWindow &)w_).SetDirty();
++  return handled;
++}
++
++void View::ProcessKeyUp(int key) {
++  // A typed note sounds until the key that started it is let go. Only that
++  // key ends it: typing fast, the next key is down before the previous one is
++  // up, and its note must not be cut by the earlier release. This is not left
++  // to the Phrase view because the user may have moved to another screen
++  // while still holding the key; an audition that nothing ends blocks
++  // everything that refuses to run while playing.
++  if (key != typedAuditionKey_) {
++    return;
++  }
++  typedAuditionKey_ = 0;
++  // playMode_ keeps its last value after the player stops, so it only means
++  // something while the player runs. Stopping a stopped player is not
++  // harmless: it cuts instrument previews and held MIDI input notes.
++  Player *player = Player::GetInstance();
++  if (viewData_ != nullptr && player->IsRunning() &&
++      viewData_->playMode_ == PM_AUDITION) {
++    player->Stop();
++  }
++}
++
+ bool View::shouldDeferPlayButton(uint16_t mask) const {
+   if (!ShouldDeferPlayButtonInput() || (mask & EPBM_PLAY) == 0 ||
+       modalView_ != nullptr || (mask & EPBM_ENTER)) {
+diff --git a/sources/Application/Views/BaseClasses/View.h b/sources/Application/Views/BaseClasses/View.h
+index bdf19863..cf340b2a 100644
+--- a/sources/Application/Views/BaseClasses/View.h
++++ b/sources/Application/Views/BaseClasses/View.h
+@@ -135,6 +135,12 @@ public:
+   void ProcessButton(unsigned short mask, unsigned short heldMask,
+                      bool pressed);
+ 
++  // Typed keyboard input, see KeyInput.h. Returns true when the key was used.
++  bool ProcessKey(int key);
++  // The typed key was let go. A typed note sounds for as long as its key is
++  // held, whichever screen is showing by then.
++  void ProcessKeyUp(int key);
++
+   void Redraw();
+ 
+   bool isDirty() { return isDirty_; };
+@@ -174,6 +180,14 @@ public:
+ 
+ protected:
+   virtual void ProcessButtonMask(unsigned short mask, bool pressed) = 0;
++  // Views that accept typed values override this; see KeyInput.h.
++  virtual bool ProcessKeyInput(int key) {
++    (void)key;
++    return false;
++  }
++  // The typed key whose note is being auditioned, 0 when none. Shared by all
++  // views: the key may be released on another screen than it was pressed on.
++  static int typedAuditionKey_;
+ 
+   // to remove once everything got to viewdata
+ 
+diff --git a/sources/Application/Views/ChainView.cpp b/sources/Application/Views/ChainView.cpp
+index 9b64328e..cee72c75 100644
+--- a/sources/Application/Views/ChainView.cpp
++++ b/sources/Application/Views/ChainView.cpp
+@@ -12,6 +12,8 @@
+  */
+ 
+ #include "ChainView.h"
++#include "Application/Views/BaseClasses/KeyInput.h"
++#include "UIFramework/BasicDatas/GUIEvent.h"
+ #include "Application/Utils/char.h"
+ #include "Application/Views/BaseClasses/SelectionButtonBehavior.h"
+ #include "Application/Views/SampleEditorView.h"
+@@ -932,3 +934,43 @@ void ChainView::AnimationUpdate() {
+   // Flush the window to ensure changes are displayed
+   w_.Flush();
+ };
++
++// Typed keyboard input, see BaseClasses/KeyInput.h: hex digits shift into the
++// phrase number or the transpose under the cursor, Delete/Backspace reset it.
++bool ChainView::ProcessKeyInput(int key) {
++  if (viewMode_ == VM_SELECTION) {
++    return false;
++  }
++  const bool onPhrase = viewData_->chainCol_ == 0;
++  unsigned char *phrase = viewData_->GetCurrentChainPointer();
++  unsigned char *transpose =
++      viewData_->song_->chain_.transpose_ +
++      (16 * viewData_->currentChain_ + viewData_->chainRow_);
++
++  if (key == EKT_DELETE || key == EKT_BACKSPACE) {
++    if (onPhrase) {
++      *phrase = 0xFF;
++    } else {
++      *transpose = 0;
++    }
++    isDirty_ = true;
++    return true;
++  }
++  const int digit = KeyInputHexDigit(key);
++  if (digit < 0) {
++    return false;
++  }
++  if (onPhrase) {
++    unsigned int value = (*phrase == 0xFF) ? 0 : *phrase;
++    value = KeyInputShiftHex(value, digit, 2);
++    if (value >= PHRASE_COUNT) {
++      value = static_cast<unsigned int>(digit);
++    }
++    setPhrase(static_cast<unsigned char>(value));
++  } else {
++    *transpose =
++        static_cast<unsigned char>(KeyInputShiftHex(*transpose, digit, 2));
++    isDirty_ = true;
++  }
++  return true;
++}
+diff --git a/sources/Application/Views/ChainView.h b/sources/Application/Views/ChainView.h
+index 1a13fc6c..4a1f8bb5 100644
+--- a/sources/Application/Views/ChainView.h
++++ b/sources/Application/Views/ChainView.h
+@@ -24,6 +24,7 @@ public:
+   ChainView(GUIWindow &w, ViewData *data);
+   void Reset();
+   virtual void ProcessButtonMask(unsigned short mask, bool pressed);
++  virtual bool ProcessKeyInput(int key);
+   virtual void DrawView();
+   virtual void OnFocus();
+   virtual void OnPlayerUpdate(PlayerEventType, unsigned int tick = 0);
+diff --git a/sources/Application/Views/PhraseView.cpp b/sources/Application/Views/PhraseView.cpp
+index 4c5f5bc0..4a5dbada 100644
+--- a/sources/Application/Views/PhraseView.cpp
++++ b/sources/Application/Views/PhraseView.cpp
+@@ -12,6 +12,8 @@
+  */
+ 
+ #include "PhraseView.h"
++#include "Application/Views/BaseClasses/KeyInput.h"
++#include "UIFramework/BasicDatas/GUIEvent.h"
+ #include "Application/Instruments/CommandList.h"
+ #include "Application/Instruments/SampleInstrument.h"
+ #include "Application/Instruments/SampleSourceInstrument.h"
+@@ -1089,6 +1091,9 @@ inline void PhraseView::startAudition(bool startIfNotRunning) {
+ 
+ inline void PhraseView::stopAudition() {
+   Player *player = Player::GetInstance();
++  // Ended by a button: the typed key that may still be held has nothing left
++  // to end, and must not end a later audition when it is finally let go.
++  typedAuditionKey_ = 0;
+   if (viewData_->playMode_ == PM_AUDITION) {
+     player->Stop();
+   }
+@@ -1915,3 +1920,114 @@ void PhraseView::AnimationUpdate() {
+   // Flush the window to ensure changes are displayed
+   w_.Flush();
+ }
++
++// Typed keyboard input, see BaseClasses/KeyInput.h.
++//
++// Note column: piano keys enter a note (with the last used instrument when
++// the row has none), audition it and move down one row; '-' and '=' shift the
++// keyboard octave. Instrument and parameter columns: hex digits shift in from
++// the right. Delete/Backspace clear the field under the cursor.
++bool PhraseView::ProcessKeyInput(int key) {
++  if (viewMode_ == VM_SELECTION) {
++    return false;
++  }
++
++  const int index = 16 * viewData_->currentPhrase_ + row_;
++  uchar *note = phrase_->note_ + index;
++  uchar *instr = phrase_->instr_ + index;
++  TrackerCommand *cmd = (col_ < 4) ? phrase_->cmd1_ + index
++                                   : phrase_->cmd2_ + index;
++  ushort *param = (col_ < 4) ? phrase_->param1_ + index
++                             : phrase_->param2_ + index;
++
++  if (key == EKT_DELETE || key == EKT_BACKSPACE) {
++    switch (col_) {
++    case 0:
++      *note = NO_NOTE;
++      *instr = 0xFF;
++      break;
++    case 1:
++      *instr = 0xFF;
++      break;
++    case 2:
++    case 4:
++      *cmd = TrackerCommand::InstrumentCommandNone;
++      *param = 0;
++      break;
++    case 3:
++    case 5:
++      *param = 0;
++      cmdEdit_.SetInt(0);
++      break;
++    }
++    isDirty_ = true;
++    return true;
++  }
++
++  switch (col_) {
++  case 0: {
++    if (key == '-' || key == '=') {
++      keyOctave_ += (key == '=') ? 1 : -1;
++      if (keyOctave_ < 0) {
++        keyOctave_ = 0;
++      }
++      if (keyOctave_ > HIGHEST_NOTE / 12) {
++        keyOctave_ = HIGHEST_NOTE / 12;
++      }
++      return true;
++    }
++    const int semitone = KeyInputSemitone(key);
++    if (semitone < 0) {
++      return false;
++    }
++    const int value = keyOctave_ * 12 + semitone;
++    if (value > HIGHEST_NOTE) {
++      return true; // key is a piano key, but above the playable range
++    }
++    *note = static_cast<uchar>(value);
++    if (*instr == 0xFF) {
++      *instr = static_cast<uchar>(lastInstr_);
++    } else {
++      lastInstr_ = *instr;
++    }
++    lastNote_ = value;
++    isDirty_ = true;
++    startAudition(true);
++    typedAuditionKey_ = key; // its release ends the audition, see View::ProcessKeyUp
++    updateCursor(0, 1);
++    return true;
++  }
++  case 1: {
++    const int digit = KeyInputHexDigit(key);
++    if (digit < 0) {
++      return false;
++    }
++    unsigned int value = (*instr == 0xFF) ? 0 : *instr;
++    value = KeyInputShiftHex(value, digit, 2);
++    if (value >= MAX_INSTRUMENT_COUNT) {
++      value = static_cast<unsigned int>(digit);
++    }
++    *instr = static_cast<uchar>(value);
++    lastInstr_ = static_cast<int>(value);
++    isDirty_ = true;
++    return true;
++  }
++  case 3:
++  case 5: {
++    const int digit = KeyInputHexDigit(key);
++    if (digit < 0) {
++      return false;
++    }
++    ushort value =
++        static_cast<ushort>(KeyInputShiftHex(*param, digit, 4));
++    value = CommandList::RangeLimitCommandParam(*cmd, value);
++    *param = value;
++    cmdEdit_.SetInt(value);
++    lastParam_ = value;
++    isDirty_ = true;
++    return true;
++  }
++  default:
++    return false;
++  }
++}
+diff --git a/sources/Application/Views/PhraseView.h b/sources/Application/Views/PhraseView.h
+index 07fe1fa5..34341f82 100644
+--- a/sources/Application/Views/PhraseView.h
++++ b/sources/Application/Views/PhraseView.h
+@@ -27,6 +27,7 @@ public:
+   ~PhraseView();
+   void Reset();
+   virtual void ProcessButtonMask(unsigned short mask, bool pressed);
++  virtual bool ProcessKeyInput(int key);
+   virtual void DrawView();
+   virtual void OnPlayerUpdate(PlayerEventType, unsigned int tick = 0);
+   virtual void OnFocus();
+@@ -80,6 +81,8 @@ private:
+   int lastInstr_;
+   int lastCmd_;
+   int lastParam_;
++  // Octave the piano keys of a typing keyboard play in (5 shows as octave 3).
++  int keyOctave_ = 5;
+   Phrase *phrase_;
+   int lastPlayingPos_;
+   Variable cmdEdit_;
+diff --git a/sources/Application/Views/SongView.cpp b/sources/Application/Views/SongView.cpp
+index 2f1d772d..ad3e2db7 100644
+--- a/sources/Application/Views/SongView.cpp
++++ b/sources/Application/Views/SongView.cpp
+@@ -12,6 +12,8 @@
+  */
+ 
+ #include "SongView.h"
++#include "Application/Views/BaseClasses/KeyInput.h"
++#include "UIFramework/BasicDatas/GUIEvent.h"
+ #include "Adapters/adv/usb/usb_utils.h"
+ #include "Application/Player/Player.h"
+ #include "Application/Utils/char.h"
+@@ -1254,3 +1256,28 @@ void SongView::nudgeTempo(int direction) {
+     break;
+   }
+ };
++
++// Typed keyboard input, see BaseClasses/KeyInput.h: hex digits shift into the
++// chain number under the cursor, Delete/Backspace empty the cell.
++bool SongView::ProcessKeyInput(int key) {
++  if (viewMode_ == VM_SELECTION) {
++    return false;
++  }
++  unsigned char *cell = viewData_->GetCurrentSongPointer();
++  if (key == EKT_DELETE || key == EKT_BACKSPACE) {
++    *cell = EMPTY_SONG_VALUE;
++    isDirty_ = true;
++    return true;
++  }
++  const int digit = KeyInputHexDigit(key);
++  if (digit < 0) {
++    return false;
++  }
++  unsigned int value = (*cell == EMPTY_SONG_VALUE) ? 0 : *cell;
++  value = KeyInputShiftHex(value, digit, 2);
++  if (value >= CHAIN_COUNT) {
++    value = static_cast<unsigned int>(digit);
++  }
++  setChain(static_cast<unsigned char>(value));
++  return true;
++}
+diff --git a/sources/Application/Views/SongView.h b/sources/Application/Views/SongView.h
+index 428005b0..bf1f3c9b 100644
+--- a/sources/Application/Views/SongView.h
++++ b/sources/Application/Views/SongView.h
+@@ -27,6 +27,7 @@ public:
+ 
+   // View implementation
+   virtual void ProcessButtonMask(unsigned short mask, bool pressed);
++  virtual bool ProcessKeyInput(int key);
+   virtual void DrawView();
+   virtual void OnPlayerUpdate(PlayerEventType, unsigned int tick = 0);
+   virtual void OnFocus();
+diff --git a/sources/Application/Views/BaseClasses/KeyInput.h b/sources/Application/Views/BaseClasses/KeyInput.h
+new file mode 100644
+index 00000000..68cfdd4a
+--- /dev/null
++++ b/sources/Application/Views/BaseClasses/KeyInput.h
+@@ -0,0 +1,57 @@
++/*
++ * SPDX-License-Identifier: GPL-3.0-only
++ *
++ * This file is part of the picoTracker firmware
++ */
++
++#ifndef _KEY_INPUT_H_
++#define _KEY_INPUT_H_
++
++// Typed keyboard input for the tracker screens.
++//
++// A view receives one key per call through View::ProcessKeyInput(). The key
++// is either an uppercase ASCII character or one of the GUIEventKeyType codes
++// (delete, backspace...). What a character means depends on the field under
++// the cursor: in a note column letters are piano keys, in a hex field 0-9 and
++// A-F are digits. The same handlers serve a computer keyboard on the desktop
++// host and a USB keyboard on the device.
++
++// Value of a hex digit key, or -1.
++inline int KeyInputHexDigit(int key) {
++  if (key >= '0' && key <= '9') {
++    return key - '0';
++  }
++  if (key >= 'A' && key <= 'F') {
++    return key - 'A' + 10;
++  }
++  return -1;
++}
++
++// Semitone offset of a piano key relative to the current keyboard octave, or
++// -1. Uses the two-row layout common to computer trackers: the Z row starts
++// at C of the octave, the Q row starts at C one octave above.
++inline int KeyInputSemitone(int key) {
++  static const char lower[] = "ZSXDCVGBHNJM";
++  static const char upper[] = "Q2W3ER5T6Y7UI9O0P";
++  for (int i = 0; lower[i]; i++) {
++    if (key == lower[i]) {
++      return i;
++    }
++  }
++  for (int i = 0; upper[i]; i++) {
++    if (key == upper[i]) {
++      return 12 + i;
++    }
++  }
++  return -1;
++}
++
++// Shifts one typed hex digit into a value of `digits` hex digits, the way a
++// calculator display fills from the right.
++inline unsigned int KeyInputShiftHex(unsigned int value, int digit,
++                                     int digits) {
++  const unsigned int mask = (digits >= 8) ? 0xFFFFFFFFu : ((1u << (4 * digits)) - 1);
++  return ((value << 4) | static_cast<unsigned int>(digit)) & mask;
++}
++
++#endif

@@ -1,0 +1,259 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-3.0-only
+# smp: get samples ready for the tracker.
+#
+# The library is $SMP_LIB (default ~/bramble/sd/samples), the folder the tracker's
+# sample browser opens. Everything written there is 44.1 kHz 16-bit WAV with a
+# plain ASCII name, which is what the engine imports without converting.
+#
+#   smp add SRC... [-d FOLDER] [-n] [-f]  bring in files or http(s) links of any
+#                                     audio format; -n also normalises the level;
+#                                     a taken name gets -2, -3 ..., -f overwrites
+#   smp chop FILE [-t THRESH] [-m MS] cut at the attacks into a kit: NAME-kit/01.wav ...
+#   smp grid FILE N                   cut into N equal parts: NAME-grid/01.wav ...
+#   smp fit FILE BPM [-b BEATS]       stretch a loop to BPM without changing pitch;
+#                                     its own tempo is detected, or given as a
+#                                     length in beats with -b
+#   smp info FILE                     length, channels, peak level, tempo guess
+#   smp ls [FOLDER]                   what is in the library
+set -u
+export LC_ALL=C   # numbers with a decimal point, whatever the locale
+
+LIB=${SMP_LIB:-$HOME/bramble/sd/samples}
+
+die() { echo "smp: $*" >&2; exit 1; }
+need() { command -v "$1" >/dev/null 2>&1 || die "$1 is not installed"; }
+
+# A name the tracker accepts: ASCII letters, digits, - and _, at most 24 characters.
+clean_name() {
+  local n
+  n=${1%%\?*}
+  n=${n%%#*}
+  n=$(basename -- "$n")
+  n=${n%.*}
+  n=$(printf '%s' "$n" | LC_ALL=C tr -c 'A-Za-z0-9_-' '_' | sed 's/__*/_/g; s/^_//; s/_$//')
+  [ -n "$n" ] || n=sample
+  printf '%s' "${n:0:24}"
+}
+
+# NAME, or NAME-2, NAME-3 ... if DIR already holds NAME.wav; still 24 characters at most.
+free_name() {
+  local dir=$1 name=$2 i=2 try=$2
+  while [ -e "$dir/$try.wav" ]; do
+    try=${name:0:$((23 - ${#i}))}-$i
+    i=$((i + 1))
+  done
+  printf '%s' "$try"
+}
+
+is_number() { awk -v v="$1" 'BEGIN { exit !(v ~ /^[0-9]+(\.[0-9]+)?$/ && v > 0) }'; }
+
+# Where a file argument lives: as given, or inside the library.
+find_file() {
+  if [ -f "$1" ]; then printf '%s' "$1"
+  elif [ -f "$LIB/$1" ]; then printf '%s' "$LIB/$1"
+  elif [ -f "$LIB/$1.wav" ]; then printf '%s' "$LIB/$1.wav"
+  else die "no such file: $1"; fi
+}
+
+duration() { soxi -D "$1" 2>/dev/null || sox --i -D "$1"; }
+
+cmd_add() {
+  need ffmpeg
+  local folder="" normalise=0 force=0 failed=0 sources=()
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      -d) folder=$2; shift 2 ;;
+      -n) normalise=1; shift ;;
+      -f) force=1; shift ;;
+      *) sources+=("$1"); shift ;;
+    esac
+  done
+  [ ${#sources[@]} -gt 0 ] || die "add: nothing to add"
+  local dest=$LIB${folder:+/$folder}
+  mkdir -p "$dest" || die "cannot create $dest"
+  local src file tmp name out
+  for src in "${sources[@]}"; do
+    tmp=""
+    case "$src" in
+      http://*|https://*)
+        need curl
+        tmp=$(mktemp /tmp/smp.XXXXXX)
+        echo "fetching $src"
+        curl -gfsSL --max-time 300 -o "$tmp" "$src" || { rm -f "$tmp"; echo "smp: download failed: $src" >&2; failed=1; continue; }
+        file=$tmp ;;
+      *) file=$src
+        case "$file" in -*) file=./$file ;; esac
+        [ -f "$file" ] || { echo "smp: no such file: $src" >&2; failed=1; continue; } ;;
+    esac
+    name=$(clean_name "$src")
+    [ $force -eq 1 ] || name=$(free_name "$dest" "$name")
+    out=$dest/$name.wav
+    # At most two channels; the engine keeps mono as mono.
+    if ffmpeg -v error -y -i "$file" -vn -ar 44100 -sample_fmt s16 -ac "$(channels_of "$file")" \
+         -c:a pcm_s16le "$out.tmp.wav"; then
+      if [ $normalise -eq 1 ] && ! sox "$out.tmp.wav" "$out.norm.wav" gain -n -1; then
+        echo "smp: could not normalise $src, kept as it is" >&2
+        failed=1
+      elif [ $normalise -eq 1 ]; then
+        mv "$out.norm.wav" "$out.tmp.wav"
+      fi
+      rm -f "$out.norm.wav"
+      mv "$out.tmp.wav" "$out"
+      printf '%s  %.2f s\n' "${out#"$LIB"/}" "$(duration "$out")"
+    else
+      rm -f "$out.tmp.wav"
+      echo "smp: cannot read $src as audio" >&2
+      failed=1
+    fi
+    if [ -n "$tmp" ]; then rm -f "$tmp"; fi
+  done
+  return $failed
+}
+
+# 1 for mono sources, 2 for everything else.
+channels_of() {
+  local c
+  c=$(ffprobe -v error -select_streams a:0 -show_entries stream=channels -of csv=p=0 "$1" 2>/dev/null | head -1)
+  [ "$c" = "1" ] && echo 1 || echo 2
+}
+
+# Write the pieces of FILE between the given start times into DIR as 01.wav, 02.wav ...
+# A few milliseconds of fade at each end keep the cuts from clicking.
+write_pieces() {
+  local file=$1 dir=$2 total=$3
+  shift 3
+  local starts=("$@") i=0 n=${#starts[@]} start end len
+  # Know the length before the old kit goes.
+  is_number "$total" || die "cannot read the length of $file"
+  mkdir -p "$dir" || die "cannot create $dir"
+  rm -f "$dir"/[0-9][0-9].wav
+  while [ $i -lt "$n" ]; do
+    start=${starts[$i]}
+    if [ $((i + 1)) -lt "$n" ]; then end=${starts[$((i + 1))]}; else end=$total; fi
+    len=$(awk -v a="$start" -v b="$end" 'BEGIN { printf "%.6f", b - a }')
+    if awk -v l="$len" 'BEGIN { exit !(l > 0.010) }'; then
+      sox "$file" "$(printf '%s/%02d.wav' "$dir" $((i + 1)))" trim "$start" "$len" fade t 0.001 0 0.004 ||
+        die "sox failed at piece $((i + 1)); the kit in $dir is incomplete"
+    fi
+    i=$((i + 1))
+  done
+  echo "${dir#"$LIB"/}: $(ls "$dir" | wc -l) pieces"
+}
+
+cmd_chop() {
+  need aubioonset; need sox
+  local thresh=0.3 minms=60 file=""
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      -t) thresh=$2; shift 2 ;;
+      -m) minms=$2; shift 2 ;;
+      *) file=$1; shift ;;
+    esac
+  done
+  [ -n "$file" ] || die "chop: which file?"
+  file=$(find_file "$file") || exit 1
+  local total starts found
+  total=$(duration "$file")
+  # Attack times in seconds; the first piece starts at the first attack.
+  found=$(aubioonset -i "$file" -O hfc -t "$thresh" -M "$(awk -v m="$minms" 'BEGIN { print m / 1000 }')" 2>/dev/null |
+          awk 'NF { printf "%.6f\n", $1 }' | head -65)
+  [ -n "$found" ] || die "chop: no attacks found (try a lower -t, e.g. -t 0.1)"
+  mapfile -t starts <<< "$found"
+  if [ ${#starts[@]} -gt 64 ]; then
+    # A kit holds 64 pieces: the last one ends where the 65th would begin.
+    total=${starts[64]}
+    starts=("${starts[@]:0:64}")
+    echo "smp: more than 64 attacks, the kit stops at $total s (a higher -t or -m finds fewer)" >&2
+  fi
+  write_pieces "$file" "$(dirname "$file")/$(clean_name "$file")-kit" "$total" "${starts[@]}"
+}
+
+cmd_grid() {
+  need sox
+  [ $# -eq 2 ] || die "grid: FILE N"
+  local file n total starts
+  file=$(find_file "$1") || exit 1; n=$2
+  case "$n" in ''|*[!0-9]*) die "grid: N must be a number" ;; esac
+  [ "$n" -ge 2 ] && [ "$n" -le 64 ] || die "grid: N must be 2..64"
+  total=$(duration "$file")
+  mapfile -t starts <<< "$(awk -v t="$total" -v n="$n" 'BEGIN { for (i = 0; i < n; i++) printf "%.6f\n", t * i / n }')"
+  write_pieces "$file" "$(dirname "$file")/$(clean_name "$file")-grid" "$total" "${starts[@]}"
+}
+
+# Tempo of a loop from the spacing of its beats; empty when it cannot tell.
+guess_bpm() {
+  command -v aubiotrack >/dev/null 2>&1 || return 0
+  aubiotrack -i "$1" 2>/dev/null | awk '
+    NF { t[n++] = $1 }
+    END {
+      if (n < 4) exit
+      for (i = 1; i < n; i++) d[i] = t[i] - t[i - 1]
+      # median spacing
+      m = n - 1
+      for (i = 1; i <= m; i++) for (j = i + 1; j <= m; j++) if (d[j] < d[i]) { x = d[i]; d[i] = d[j]; d[j] = x }
+      med = d[int((m + 1) / 2)]
+      if (med > 0) printf "%.1f", 60 / med
+    }'
+}
+
+cmd_fit() {
+  need rubberband
+  local beats="" file="" bpm=""
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      -b) beats=$2; shift 2 ;;
+      *) if [ -z "$file" ]; then file=$1; else bpm=$1; fi; shift ;;
+    esac
+  done
+  [ -n "$file" ] && [ -n "$bpm" ] || die "fit: FILE BPM [-b BEATS]"
+  is_number "$bpm" || die "fit: BPM must be a number"
+  [ -z "$beats" ] || is_number "$beats" || die "fit: BEATS must be a number"
+  file=$(find_file "$file") || exit 1
+  local total src
+  total=$(duration "$file")
+  is_number "$total" || die "cannot read the length of $file"
+  if [ -n "$beats" ]; then
+    src=$(awk -v b="$beats" -v t="$total" 'BEGIN { printf "%.2f", b * 60 / t }')
+  else
+    src=$(guess_bpm "$file")
+    [ -n "$src" ] || die "fit: cannot tell the loop's tempo; give its length with -b BEATS"
+  fi
+  local out
+  out=$(dirname "$file")/$(clean_name "$file")-${bpm%.*}.wav
+  echo "from $src to $bpm bpm ($(awk -v s="$src" -v t="$total" 'BEGIN { printf "%.2f", s * t / 60 }') beats; if that is wrong, give -b BEATS)"
+  # -T is a tempo ratio; crispness 5 suits drums and other sharp attacks.
+  rubberband -q -c 5 -T "$(awk -v s="$src" -v d="$bpm" 'BEGIN { printf "%.6f", d / s }')" "$file" "$out" 2>/dev/null ||
+    die "fit: rubberband failed"
+  printf '%s  %.2f s\n' "${out#"$LIB"/}" "$(duration "$out")"
+}
+
+cmd_info() {
+  [ $# -eq 1 ] || die "info: FILE"
+  local file bpm
+  file=$(find_file "$1") || exit 1
+  printf 'file     %s\n' "${file#"$LIB"/}"
+  printf 'length    %.3f s\n' "$(duration "$file")"
+  printf 'format    %s Hz, %s bit, %s ch\n' "$(soxi -r "$file")" "$(soxi -b "$file")" "$(soxi -c "$file")"
+  printf 'peak      %s\n' "$(sox "$file" -n stat 2>&1 | awk '/Maximum amplitude/ { print $3 }')"
+  bpm=$(guess_bpm "$file")
+  printf 'tempo     %s\n' "${bpm:-unknown}"
+}
+
+cmd_ls() {
+  local dir=$LIB${1:+/$1}
+  [ -d "$dir" ] || die "no such folder: ${1:-samples}"
+  (cd "$dir" && find . -mindepth 1 -maxdepth 2 \( -name '*.wav' -o -type d \) | sed 's|^\./||' | sort)
+}
+
+[ $# -gt 0 ] || { sed -n '3,18p' "$0" | sed 's/^# \{0,1\}//'; exit 0; }
+command=$1; shift
+case "$command" in
+  add) cmd_add "$@" ;;
+  chop) cmd_chop "$@" ;;
+  grid) cmd_grid "$@" ;;
+  fit) cmd_fit "$@" ;;
+  info) cmd_info "$@" ;;
+  ls) cmd_ls "$@" ;;
+  *) die "unknown command: $command (run smp without arguments for help)" ;;
+esac

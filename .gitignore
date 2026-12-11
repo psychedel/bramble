@@ -1,0 +1,8 @@
+# Build products
+build/
+cb-screen.png*
+*.o
+*.exe
+
+# This machine only: where the device is
+local.env
