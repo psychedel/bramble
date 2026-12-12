@@ -26,6 +26,7 @@ namespace {
 std::atomic<int> gCpuPermille{0};
 std::atomic<bool> gAlive{false};
 std::atomic<bool> gDone{false};
+std::atomic<bool> gRealtime{false};
 std::atomic<int> gPlayerPid{-1}; // the player's process group, while it runs
 Pcm gPcm;
 
@@ -130,7 +131,12 @@ void soundThread(std::string target) {
   // for before a player starts, so that the player gets it too.
   sched_param param{};
   param.sched_priority = 20;
-  sched_setscheduler(0, SCHED_FIFO, &param);
+  gRealtime = sched_setscheduler(0, SCHED_FIFO, &param) == 0;
+  if (!gRealtime) {
+    // Usually the rtprio limit: see the README. Sound still plays, but other
+    // programs can then make it stutter.
+    std::fprintf(stderr, "bramble: no real-time priority for sound\n");
+  }
 
   if (to == To::Player) {
     pipeOut = startPlayer(target, &pid);
@@ -238,6 +244,7 @@ SoundStatus soundStatus() {
   status.alive = gAlive;
   status.cpuPermille = gCpuPermille;
   status.dropouts = gPcm.Dropouts();
+  status.realtime = gRealtime;
   std::lock_guard<std::mutex> guard(gWhatLock);
   status.what = gWhat;
   return status;

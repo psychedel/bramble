@@ -15,8 +15,11 @@
 //   --fb PATH       framebuffer to draw on (default /dev/fb0); "none" for no screen
 //   --input PATH    keyboard event device (default: every keyboard found); "none";
 //                   a pipe carrying the kernel's input_event records also works (tests)
+//   --keys PATH     a key layout that changes the built-in one (see Keys.h);
+//                   default: keys.conf beside the <sd-root> folder, if there
+//   --print-keys    print the built-in layout and leave
 //   --script "..."  press buttons from a list instead of a keyboard (tests):
-//                   chords (NAV+RIGHT), key:X, page, wait, dump:file.bmp, quit
+//                   chords (NAV+RIGHT), key:X, page, wait, dump:file.bmp, sum:NAME, quit
 //
 // The parts: Keys (layout and keyboards), Sound and Pcm (sound card), Screen
 // (framebuffer), Pane (help, scope, info), Script (tests), CbDisplay (the
@@ -36,6 +39,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <fstream>
+#include <sstream>
 #include <string>
 #include <thread>
 #include <vector>
@@ -64,9 +69,14 @@ void onCrashSignal(int sig) {
 } // namespace
 
 int main(int argc, char **argv) {
+  if (argc == 2 && std::string(argv[1]) == "--print-keys") {
+    std::fputs(defaultKeys(), stdout);
+    return 0;
+  }
   if (argc < 2) {
     std::fprintf(stderr, "usage: bramble <sd-root> [project|-] [--audio auto|hw:N|none|file:PATH|CMD] "
-                         "[--fb PATH|none] [--input PATH|none] [--script \"...\"]\n");
+                         "[--fb PATH|none] [--input PATH|none] [--keys PATH] [--script \"...\"]\n"
+                         "       bramble --print-keys\n");
     return 2;
   }
   std::string sdRoot = argv[1];
@@ -75,6 +85,7 @@ int main(int argc, char **argv) {
   std::string fbPath = "/dev/fb0";
   std::string inputPath;
   std::string script;
+  std::string keysPath;
   bool useInput = true;
   for (int i = 2; i < argc; i++) {
     const std::string arg = argv[i];
@@ -95,12 +106,36 @@ int main(int argc, char **argv) {
       if (!useInput) {
         inputPath.clear();
       }
+    } else if (arg == "--keys") {
+      keysPath = value();
     } else if (arg == "--script") {
       script = value();
     } else if (arg[0] != '-' || arg == "-") {
       project = arg;
     } else {
       std::fprintf(stderr, "unknown option %s\n", arg.c_str());
+      return 2;
+    }
+  }
+
+  // The key layout: the built-in one, changed by the file if there is one.
+  {
+    const bool named = !keysPath.empty();
+    if (!named) {
+      keysPath = sdRoot + "/../keys.conf";
+    }
+    std::ifstream file(keysPath);
+    if (file) {
+      std::stringstream text;
+      text << file.rdbuf();
+      std::string error;
+      if (!applyKeys(text.str(), &error)) {
+        std::fprintf(stderr, "bramble: %s, %s\n", keysPath.c_str(), error.c_str());
+        return 2;
+      }
+      std::fprintf(stderr, "bramble: keys from %s\n", keysPath.c_str());
+    } else if (named) {
+      std::fprintf(stderr, "bramble: cannot read %s\n", keysPath.c_str());
       return 2;
     }
   }
@@ -333,6 +368,7 @@ int main(int argc, char **argv) {
         status.audio = shownAudio;
         status.sound = sound.what;
         status.dropouts = sound.dropouts;
+        status.realtime = sound.realtime;
         status.textMode = textMode;
         if (page == Page::Help) {
           drawHelp(status);
@@ -353,7 +389,21 @@ int main(int argc, char **argv) {
       }
       std::lock_guard<std::mutex> guard(gScriptLock);
       while (!gScriptDumps.empty()) {
-        writeBmp(gScriptDumps.front(), cb_frame());
+        const std::string &request = gScriptDumps.front();
+        if (request.rfind("sum:", 0) == 0) {
+          // The tracker's part only: the pane shows the clock and the load.
+          const uint32_t *frame = cb_frame();
+          const int width = cb_wide() ? 396 : 198;
+          uint32_t sum = 2166136261u;
+          for (int y = 0; y < kCbHeight; y++) {
+            for (int x = 0; x < width; x++) {
+              sum = (sum ^ frame[y * kCbWidth + x]) * 16777619u;
+            }
+          }
+          std::fprintf(stderr, "picture %s %08x\n", request.c_str() + 4, sum);
+        } else {
+          writeBmp(request, cb_frame());
+        }
         gScriptDumps.pop_front();
       }
     }

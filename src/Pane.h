@@ -19,6 +19,7 @@ struct Status {
   bool audio = false;
   std::string sound; // where the sound goes, for the info page
   int dropouts = 0;
+  bool realtime = false;
   bool textMode = false;
 };
 

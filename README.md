@@ -38,8 +38,12 @@ field, and alt with a key gives what is printed on it - digits, `-` and `+`
 `#` (alt+Q) for the hex digit E. `$` is text mode, shown by the status light;
 ctrl+Q saves and quits.
 
-The layout is the table `kBindings` in `src/Keys.h`; the help pane is
-generated from it.
+The layout is a short text, one line per key (`bramble --print-keys` shows
+it, `src/Keys.h` explains it). A file `keys.conf` beside the card folder
+changes it key by key, and the help pane follows:
+
+    A      page  as A      # the A key turns the pages of the pane
+    alt+V  none
 
 ## Building
 
@@ -73,6 +77,16 @@ The device runs Void Linux and is reached over ssh. Say where it is once:
 On the device, `bramble` opens what was open last and `bramble NAME` a
 project. `~/bramble/sd` is laid out like the Advance's SD card.
 
+The sound thread asks for real-time priority and the status light needs the
+keyboard driver's files; both are refused to an ordinary user by default. On
+the device, once:
+
+    echo '@audio - rtprio 70' | sudo tee /etc/security/limits.d/audio-rt.conf
+    # and add beepy_kbd.sysfs_gid=25 (the input group) to /boot/cmdline.txt
+
+Without them Bramble still works: the info page then says "priority normal",
+and text mode is shown on the help page only.
+
 `smp` needs `ffmpeg`, `sox`, `aubio`, `rubberband` and `curl` on the device;
 `cb.sh shot` needs `ffmpeg` on the PC.
 
@@ -98,8 +112,9 @@ Advance projects are a subset of what Bramble works with:
 
 - Every picoTracker Advance project opens here, always.
 - The Advance project file is never extended and the meaning of its fields
-  never changes. Whatever is specific to Bramble lives in a separate file
-  beside it in the project folder, which the Advance does not look at.
+  never changes. Whatever is specific to Bramble lives in separate files
+  beside it in the project folder, named `bramble.*`, which the Advance does
+  not look at.
 - Going back: a project that uses nothing of its own opens on the Advance as
   it is. Otherwise export bakes the extras into what the Advance can play
   (a part rendered to a sample, for instance) and checks that the samples and

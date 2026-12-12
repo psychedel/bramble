@@ -31,7 +31,7 @@ void drawHeader(const Status &s) {
 // "Q alt  W nav ..." for one group of the key table.
 std::string describe(Group group, const char *gap) {
   std::string out;
-  for (const Binding &b : kBindings) {
+  for (const Binding &b : bindings()) {
     if (b.group == group) {
       out += (out.empty() ? "" : gap) + std::string(b.cap) + " " + b.what;
     }
@@ -39,8 +39,8 @@ std::string describe(Group group, const char *gap) {
   return out;
 }
 
-const char *capOf(int button) {
-  for (const Binding &b : kBindings) {
+std::string capOf(int button) {
+  for (const Binding &b : bindings()) {
     if (b.act == Act::Button && b.value == button && b.group == kArrows) {
       return b.cap;
     }
@@ -50,8 +50,8 @@ const char *capOf(int button) {
 
 // The first key bound to a tracker button.
 std::string capOfButton(int button) {
-  for (const Binding &b : kBindings) {
-    if (b.act == Act::Button && b.value == button && b.cap[0] != 0) {
+  for (const Binding &b : bindings()) {
+    if (b.act == Act::Button && b.value == button && !b.cap.empty()) {
       return b.cap;
     }
   }
@@ -62,17 +62,32 @@ std::string capOfButton(int button) {
 // sit between the whites they belong to.
 std::string pianoRow(Group group, bool names) {
   std::string out = group == kSharp ? " " : "";
-  for (const Binding &b : kBindings) {
-    if (b.group != group) {
-      continue;
-    }
+  // In the order of the notes, whatever the order of the layout's lines.
+  for (const char note : std::string(group == kSharp ? "SDGHJ" : "ZXCVBNM")) {
     // No sharp between E and F: leave its place empty.
-    if (group == kSharp && b.what[0] == 'F') {
+    if (note == 'G' && group == kSharp) {
       out += "  ";
     }
-    out += std::string(" ") + (names ? std::string(1, b.what[0]) : std::string(b.cap));
+    std::string shown = " ";
+    for (const Binding &b : bindings()) {
+      if (b.group == group && b.value == note) {
+        shown = names ? std::string(1, b.what[0]) : b.cap;
+        break;
+      }
+    }
+    out += " " + shown;
   }
   return out;
+}
+
+// What is printed on the first key that does this.
+std::string capOfAct(Act act) {
+  for (const Binding &b : bindings()) {
+    if (b.act == act && !b.cap.empty()) {
+      return b.cap;
+    }
+  }
+  return "?";
 }
 
 std::string readLine(const char *path) {
@@ -89,15 +104,15 @@ void drawHelp(const Status &s) {
   drawHeader(s);
   if (s.textMode) {
     cb_pane_text(0, 3, "TEXT MODE", kBlack, kYellow);
-    cb_pane_text(0, 4, "letters type, $ to leave", kWhite);
+    cb_pane_text(0, 4, ("letters type, " + capOfAct(Act::TextMode) + " to leave").c_str(), kWhite);
     cb_pane_text(0, 5, "trackpad arrows, ENTER", kWhite);
   } else {
     cb_pane_text(0, 3, describe(kModifiers, "  ").c_str(), kCyan);
-    cb_pane_text(4, 4, capOf(pt::kButtonUp), kWhite);
-    cb_pane_text(2, 5, capOf(pt::kButtonLeft), kWhite);
-    cb_pane_text(6, 5, capOf(pt::kButtonRight), kWhite);
+    cb_pane_text(4, 4, capOf(pt::kButtonUp).c_str(), kWhite);
+    cb_pane_text(2, 5, capOf(pt::kButtonLeft).c_str(), kWhite);
+    cb_pane_text(6, 5, capOf(pt::kButtonRight).c_str(), kWhite);
     cb_pane_text(12, 5, "arrows", kWhite);
-    cb_pane_text(4, 6, capOf(pt::kButtonDown), kWhite);
+    cb_pane_text(4, 6, capOf(pt::kButtonDown).c_str(), kWhite);
     cb_pane_text(12, 6, "(trackpad too)", kWhite);
     cb_pane_text(0, 7, describe(kPlay, "   ").c_str(), kCyan);
   }
@@ -112,7 +127,8 @@ void drawHelp(const Status &s) {
   cb_pane_text(0, 17, "alt+key 0-9   A-D F   # = E", kWhite);
   cb_pane_text(0, 19, "screens", kYellow);
   cb_pane_text(0, 20, (capOfButton(pt::kButtonNav) + "+arrows   move between").c_str(), kWhite);
-  cb_pane_text(0, 22, "? next page    $ text mode", kCyan);
+  cb_pane_text(0, 22, (capOfAct(Act::NextPage) + " next page    " + capOfAct(Act::TextMode) + " text mode").c_str(),
+               kCyan);
   cb_pane_text(0, 23, "ctrl+Q save and quit", kCyan);
 }
 
@@ -148,7 +164,7 @@ void drawScope(const Status &s) {
     const uint32_t color = peaks[ch] >= 32000 ? kRed : (peaks[ch] >= 23000 ? kYellow : kGreen);
     cb_pane_fill(12, y + 1, width, 8, color);
   }
-  cb_pane_text(0, 23, "? next page", kCyan);
+  cb_pane_text(0, 23, (capOfAct(Act::NextPage) + " next page").c_str(), kCyan);
 }
 
 void drawInfo(const Status &s, Clock::time_point started) {
@@ -195,10 +211,11 @@ void drawInfo(const Status &s, Clock::time_point started) {
   cb_pane_text(0, 9, line, kWhite);
   std::snprintf(line, sizeof(line), "sound     %.21s", s.audio ? s.sound.c_str() : "no sound card");
   cb_pane_text(0, 10, line, s.audio ? kWhite : kRed);
+  cb_pane_text(0, 11, s.realtime ? "priority  real time" : "priority  normal", s.realtime ? kWhite : kYellow);
   if (s.dropouts > 0) {
     std::snprintf(line, sizeof(line), "dropouts  %d", s.dropouts);
-    cb_pane_text(0, 11, line, kYellow);
+    cb_pane_text(0, 12, line, kYellow);
   }
-  cb_pane_text(0, 23, "? next page", kCyan);
+  cb_pane_text(0, 23, (capOfAct(Act::NextPage) + " next page").c_str(), kCyan);
 }
 } // namespace cb

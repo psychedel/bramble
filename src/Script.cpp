@@ -61,10 +61,12 @@ void scriptThread(std::string script) {
       pushTyped(token[4], true);
       std::this_thread::sleep_for(80ms);
       pushTyped(token[4], false);
-    } else if (token.rfind("dump:", 0) == 0) {
+    } else if (token.rfind("dump:", 0) == 0 || token.rfind("sum:", 0) == 0) {
+      // Both are done by the main loop, which owns the picture: "sum:" stays
+      // in the request so that it can tell the two apart.
       std::this_thread::sleep_for(200ms);
       std::lock_guard<std::mutex> guard(gScriptLock);
-      gScriptDumps.push_back(token.substr(5));
+      gScriptDumps.push_back(token.rfind("dump:", 0) == 0 ? token.substr(5) : token);
     } else {
       // "NAV+RIGHT!" lets go of the modifier before the arrow, as a hurried
       // hand may; the default is arrow first.

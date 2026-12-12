@@ -29,7 +29,10 @@ picoTracker Advance firmware as its engine. The README explains the layout.
 ## Working on it
 
 - Build: `./build.sh` (Linux or WSL, aarch64 cross compiler, cmake, ninja).
-- Test after every change: `tests/emulator.sh` must pass.
+- Test after every change: `tests/emulator.sh` must pass. It compares the tracker's
+  picture with known good checksums (`tests/pictures.txt`): when a change
+  alters the picture on purpose, look at the pictures (`KEEP=dir`) before
+  accepting them with `ACCEPT=1`.
 - The emulator has no sound card, no panel and no Q20. Anything touching
   `src/Pcm.cpp`, the keyboard's alt layer or how the picture looks is not
   verified until `tests/device-test.sh` has run on the device and a person has

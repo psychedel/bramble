@@ -2,10 +2,21 @@
 //
 // The keyboard: which key does what, and the keys as they arrive.
 //
-// The table kBindings is the layout; the help page on the device is generated
-// from the same table. The top letter row of the Q20 holds no piano keys, so
-// it carries the tracker's buttons and arrows, and moving around and entering
-// notes never need a mode switch.
+// The layout is a short text: one line per key, "KEY ACTION". The one built in
+// (defaultKeys()) suits the Q20: its top letter row holds no piano keys, so it
+// carries the tracker's buttons and arrows, and moving around and entering
+// notes never need a mode switch. A file of the same form changes it key by
+// key; the help page on the device is drawn from whatever is in force.
+//
+//   KEY     a letter, a digit, SPACE ENTER BKSP DEL ESC BACK LEFT RIGHT UP DOWN,
+//           $ (the Q20's currency key), alt+KEY, or #N for the key code N
+//   ACTION  alt nav edit enter play left right up down   a tracker button
+//           type X                                       types the character X
+//                                                        (DEL clears the field)
+//           page                                         next page of the pane
+//           text                                         text mode on and off
+//           none                                         the key does nothing
+//   as X    optional, at the end: what is printed on the key, for the help page
 
 #pragma once
 
@@ -37,72 +48,19 @@ struct Binding {
   Act act;
   int value;
   Group group;      // where the help page lists it
-  const char *cap;  // what is printed on the key
-  const char *what; // what it does, for the help page
+  std::string cap;  // what is printed on the key
+  std::string what; // what it does, for the help page
 };
 
-inline const Binding kBindings[] = {
-    // Left hand: the tracker's modifier buttons.
-    {KEY_Q, Act::Button, pt::kButtonAlt, kModifiers, "Q", "alt"},
-    {KEY_W, Act::Button, pt::kButtonNav, kModifiers, "W", "nav"},
-    {KEY_R, Act::Button, pt::kButtonEdit, kModifiers, "R", "edit"},
-    {KEY_T, Act::Button, pt::kButtonEnter, kModifiers, "T", "enter"},
-    // Right hand: arrows. The trackpad sends the arrow keys itself.
-    {KEY_U, Act::Button, pt::kButtonLeft, kArrows, "U", "left"},
-    {KEY_I, Act::Button, pt::kButtonUp, kArrows, "I", "up"},
-    {KEY_O, Act::Button, pt::kButtonRight, kArrows, "O", "right"},
-    {KEY_K, Act::Button, pt::kButtonDown, kArrows, "K", "down"},
-    {KEY_LEFT, Act::Button, pt::kButtonLeft, kNone, "", ""},
-    {KEY_UP, Act::Button, pt::kButtonUp, kNone, "", ""},
-    {KEY_RIGHT, Act::Button, pt::kButtonRight, kNone, "", ""},
-    {KEY_DOWN, Act::Button, pt::kButtonDown, kNone, "", ""},
-    {KEY_SPACE, Act::Button, pt::kButtonPlay, kPlay, "SPACE", "play"},
-    {KEY_ENTER, Act::Button, pt::kButtonEnter, kPlay, "ENTER", "enter"},
-    // Notes by position, as in computer trackers: whites on the bottom row,
-    // sharps above them. In a hex field A-F are digits instead.
-    {KEY_Z, Act::Char, 'Z', kWhiteKeys, "Z", "C"},
-    {KEY_X, Act::Char, 'X', kWhiteKeys, "X", "D"},
-    {KEY_C, Act::Char, 'C', kWhiteKeys, "C", "E"},
-    {KEY_V, Act::Char, 'V', kWhiteKeys, "V", "F"},
-    {KEY_B, Act::Char, 'B', kWhiteKeys, "B", "G"},
-    {KEY_N, Act::Char, 'N', kWhiteKeys, "N", "A"},
-    {KEY_M, Act::Char, 'M', kWhiteKeys, "M", "B"},
-    {KEY_S, Act::Char, 'S', kSharp, "S", "C#"},
-    {KEY_D, Act::Char, 'D', kSharp, "D", "D#"},
-    {KEY_G, Act::Char, 'G', kSharp, "G", "F#"},
-    {KEY_H, Act::Char, 'H', kSharp, "H", "G#"},
-    {KEY_J, Act::Char, 'J', kSharp, "J", "A#"},
-    // Hex digits that are not piano keys. E sits between NAV and EDIT, where a
-    // slip would type it, so it is on the # of the keypad corner instead (alt+Q).
-    {KEY_A, Act::Char, 'A', kNone, "A", ""},
-    {KEY_F, Act::Char, 'F', kNone, "F", ""},
-    {KEY_Q + kAlt, Act::Char, 'E', kNone, "#", ""},
-    // Keyboard octave: the - and + printed on I and O. Not on bare letters:
-    // next to ENTER and the arrows a slip would change it unnoticed.
-    {KEY_I + kAlt, Act::Char, '-', kOctave, "-", "octave down"},
-    {KEY_O + kAlt, Act::Char, '=', kOctave, "+", "up"},
-    // Clearing a field is the backspace key and nothing else: no letter next
-    // to an arrow may destroy data.
-    {KEY_BACKSPACE, Act::Char, pt::kKeyDelete, kClear, "BKSP", "clear field"},
-    {KEY_DELETE, Act::Char, pt::kKeyDelete, kNone, "", ""},
-    // Digits as printed on the keycaps: alt + W E R / S D F / Z X C, and 0.
-    {KEY_W + kAlt, Act::Char, '1', kNone, "", ""},
-    {KEY_E + kAlt, Act::Char, '2', kNone, "", ""},
-    {KEY_R + kAlt, Act::Char, '3', kNone, "", ""},
-    {KEY_S + kAlt, Act::Char, '4', kNone, "", ""},
-    {KEY_D + kAlt, Act::Char, '5', kNone, "", ""},
-    {KEY_F + kAlt, Act::Char, '6', kNone, "", ""},
-    {KEY_Z + kAlt, Act::Char, '7', kNone, "", ""},
-    {KEY_X + kAlt, Act::Char, '8', kNone, "", ""},
-    {KEY_C + kAlt, Act::Char, '9', kNone, "", ""},
-    {KEY_0, Act::Char, '0', kNone, "", ""},
-    {KEY_0 + kAlt, Act::Char, '0', kNone, "", ""},
-    // The program's own keys: the ? printed on V, the back key, the $ key.
-    {KEY_V + kAlt, Act::NextPage, 0, kNone, "?", ""},
-    {KEY_ESC, Act::NextPage, 0, kNone, "", ""},
-    {KEY_BACK, Act::NextPage, 0, kNone, "", ""},
-    {KEY_MUTE, Act::TextMode, 0, kNone, "$", ""},
-};
+// The layout in force, in the order of the text it came from.
+const std::vector<Binding> &bindings();
+
+// The built-in layout as text.
+const char *defaultKeys();
+
+// Change the layout by the lines of TEXT. False with *ERROR set ("line 3: ...")
+// when a line cannot be understood; the layout is then left as it was.
+bool applyKeys(const std::string &text, std::string *error);
 
 constexpr uint16_t kModifierButtons =
     pt::kButtonAlt | pt::kButtonNav | pt::kButtonEdit | pt::kButtonEnter;

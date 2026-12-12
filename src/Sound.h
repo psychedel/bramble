@@ -29,6 +29,7 @@ struct SoundStatus {
   bool alive = false;   // somebody is taking the sound
   int cpuPermille = 0;  // rendering time, in 1/1000 of one core
   int dropouts = 0;     // times the card ran dry
+  bool realtime = false; // the sound thread got real-time priority
   std::string what;     // "KA17 16 bit, 35 ms"
 };
 SoundStatus soundStatus();
