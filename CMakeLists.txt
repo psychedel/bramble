@@ -13,7 +13,7 @@ if(NOT CMAKE_BUILD_TYPE)
 endif()
 
 # The picoTracker Advance firmware checkout the engine is built from: release
-# v3.2.0 with engine/firmware-keyboard.patch applied (see the README).
+# v3.2.1 with engine/firmware-keyboard.patch applied (see the README).
 set(PT_FIRMWARE_DIR "${CMAKE_CURRENT_LIST_DIR}/../advance-firmware"
     CACHE PATH "picoTracker Advance firmware checkout")
 get_filename_component(PT_FIRMWARE_DIR "${PT_FIRMWARE_DIR}" ABSOLUTE)

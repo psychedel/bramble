@@ -56,7 +56,7 @@ this repository. Put it beside this one (or point `PT_FIRMWARE` at it):
 
     git clone https://github.com/xiphonics/advance-firmware
     cd advance-firmware
-    git checkout v3.2.0
+    git checkout v3.2.1
     git apply /path/to/bramble/engine/firmware-keyboard.patch
 
 Then, in this repository:

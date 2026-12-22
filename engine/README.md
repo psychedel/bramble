@@ -13,7 +13,7 @@ their notices (see NOTICE.md).
   more than Bramble calls (rendering without a screen, MIDI in and out).
 - `firmware-keyboard.patch` adds typing from a keyboard to the firmware
   (notes and hex digits in the song, chain and phrase screens, and the end of
-  a note when its key goes up). Apply it to firmware release v3.2.0.
+  a note when its key goes up). Apply it to firmware release v3.2.1.
 
 The display host is not here: the program that uses the engine supplies it
 (`src/CbDisplay.cpp` for the ColorBerry panel).

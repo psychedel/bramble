@@ -11,6 +11,8 @@
 # Leaves build/bramble-aarch64.gz, which tools/cb.sh install sends to the device.
 set -e
 HERE=$(cd "$(dirname "$0")" && pwd)
+# local.env (not in the repository) may set PT_FIRMWARE for this machine.
+if [ -z "${PT_FIRMWARE:-}" ] && [ -f "$HERE/local.env" ]; then . "$HERE/local.env"; fi
 W=${BRAMBLE_WORK:-$HOME/.cache/bramble-build}
 FW=${PT_FIRMWARE:-$HERE/../advance-firmware}
 mkdir -p "$W" "$HERE/build"

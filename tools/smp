@@ -6,8 +6,9 @@
 # sample browser opens. Everything written there is 44.1 kHz 16-bit WAV with a
 # plain ASCII name, which is what the engine imports without converting.
 #
-#   smp add SRC... [-d FOLDER] [-n] [-f]  bring in files or http(s) links of any
-#                                     audio format; -n also normalises the level;
+#   smp add SRC... [-d FOLDER] [-n] [-f]  bring in files, folders (with their
+#                                     subfolders) or http(s) links of any audio
+#                                     format; -n also normalises the level;
 #                                     a taken name gets -2, -3 ..., -f overwrites
 #   smp chop FILE [-t THRESH] [-m MS] cut at the attacks into a kit: NAME-kit/01.wav ...
 #   smp grid FILE N                   cut into N equal parts: NAME-grid/01.wav ...
@@ -24,7 +25,18 @@ LIB=${SMP_LIB:-$HOME/bramble/sd/samples}
 die() { echo "smp: $*" >&2; exit 1; }
 need() { command -v "$1" >/dev/null 2>&1 || die "$1 is not installed"; }
 
-# A name the tracker accepts: ASCII letters, digits, - and _, at most 24 characters.
+# What the tracker allows (picoTracker Advance firmware):
+#   a sample's file name in a project is 24 characters with the ".wav", longer
+#   ones are cut on import and two that then look alike cannot both be taken;
+#   a folder shows its first 256 entries only;
+#   one sample must fit into 32 MiB, a project's samples into 48 MiB, and a
+#   project takes 256 samples.
+NAME_MAX=20
+FOLDER_MAX=256
+SAMPLE_MAX=$((32 * 1024 * 1024))
+
+# A name the tracker takes as it is: ASCII letters, digits, - and _, at most
+# NAME_MAX characters.
 clean_name() {
   local n
   n=${1%%\?*}
@@ -33,14 +45,14 @@ clean_name() {
   n=${n%.*}
   n=$(printf '%s' "$n" | LC_ALL=C tr -c 'A-Za-z0-9_-' '_' | sed 's/__*/_/g; s/^_//; s/_$//')
   [ -n "$n" ] || n=sample
-  printf '%s' "${n:0:24}"
+  printf '%s' "${n:0:$NAME_MAX}"
 }
 
-# NAME, or NAME-2, NAME-3 ... if DIR already holds NAME.wav; still 24 characters at most.
+# NAME, or NAME-2, NAME-3 ... if DIR already holds NAME.wav; still NAME_MAX characters at most.
 free_name() {
   local dir=$1 name=$2 i=2 try=$2
   while [ -e "$dir/$try.wav" ]; do
-    try=${name:0:$((23 - ${#i}))}-$i
+    try=${name:0:$((NAME_MAX - 1 - ${#i}))}-$i
     i=$((i + 1))
   done
   printf '%s' "$try"
@@ -70,10 +82,34 @@ cmd_add() {
     esac
   done
   [ ${#sources[@]} -gt 0 ] || die "add: nothing to add"
-  local dest=$LIB${folder:+/$folder}
-  mkdir -p "$dest" || die "cannot create $dest"
-  local src file tmp name out
+  # A folder stands for the audio files in it; they keep its subfolders.
+  local src item list where=() files=()
   for src in "${sources[@]}"; do
+    if [ -d "$src" ]; then
+      list=$(mktemp /tmp/smp.XXXXXX)
+      find "${src%/}" -type f \( -iname '*.wav' -o -iname '*.flac' -o -iname '*.mp3' -o -iname '*.ogg' \
+        -o -iname '*.aif' -o -iname '*.aiff' -o -iname '*.m4a' -o -iname '*.opus' -o -iname '*.aac' \
+        -o -iname '*.wv' -o -iname '*.wma' -o -iname '*.caf' -o -iname '*.mp4' \) -print0 | sort -z > "$list"
+      while IFS= read -r -d '' item; do
+        files+=("$item")
+        item=${item#"${src%/}"/}
+        case "$item" in */*) where+=("$(basename -- "${src%/}")/${item%/*}") ;; *) where+=("$(basename -- "${src%/}")") ;; esac
+      done < "$list"
+      rm -f "$list"
+    else
+      files+=("$src"); where+=("")
+    fi
+  done
+  [ ${#files[@]} -gt 0 ] || die "add: no audio files there"
+  local dest file tmp name out n=-1
+  for src in "${files[@]}"; do
+    n=$((n + 1))
+    dest=$LIB${folder:+/$folder}${where[$n]:+/${where[$n]}}
+    mkdir -p "$dest" || die "cannot create $dest"
+    if [ "$(find "$dest" -mindepth 1 -maxdepth 1 | wc -l)" -ge $FOLDER_MAX ]; then
+      echo "smp: ${dest#"$LIB"/} is full ($FOLDER_MAX entries are all the tracker shows): $src not added, give another -d" >&2
+      failed=1; continue
+    fi
     tmp=""
     case "$src" in
       http://*|https://*)
@@ -90,8 +126,10 @@ cmd_add() {
     [ $force -eq 1 ] || name=$(free_name "$dest" "$name")
     out=$dest/$name.wav
     # At most two channels; the engine keeps mono as mono.
-    if ffmpeg -v error -y -i "$file" -vn -ar 44100 -sample_fmt s16 -ac "$(channels_of "$file")" \
-         -c:a pcm_s16le "$out.tmp.wav"; then
+    # A plain 44-byte header and nothing else in the file: the tracker tells
+    # single-cycle waveforms by the size of their file.
+    if ffmpeg -v error -y -i "$file" -vn -map_metadata -1 -fflags +bitexact -flags:a +bitexact \
+         -ar 44100 -sample_fmt s16 -ac "$(channels_of "$file")" -c:a pcm_s16le "$out.tmp.wav"; then
       if [ $normalise -eq 1 ] && ! sox "$out.tmp.wav" "$out.norm.wav" gain -n -1; then
         echo "smp: could not normalise $src, kept as it is" >&2
         failed=1
@@ -101,6 +139,9 @@ cmd_add() {
       rm -f "$out.norm.wav"
       mv "$out.tmp.wav" "$out"
       printf '%s  %.2f s\n' "${out#"$LIB"/}" "$(duration "$out")"
+      if [ "$(stat -c %s "$out")" -gt $SAMPLE_MAX ]; then
+        echo "smp: ${out#"$LIB"/} is over 32 MiB: too long for the tracker to take into a project" >&2
+      fi
     else
       rm -f "$out.tmp.wav"
       echo "smp: cannot read $src as audio" >&2
@@ -220,7 +261,7 @@ cmd_fit() {
     [ -n "$src" ] || die "fit: cannot tell the loop's tempo; give its length with -b BEATS"
   fi
   local out
-  out=$(dirname "$file")/$(clean_name "$file")-${bpm%.*}.wav
+  out=$(clean_name "$file"); out=$(dirname "$file")/${out:0:$((NAME_MAX - 1 - ${#bpm}))}-${bpm%.*}.wav
   echo "from $src to $bpm bpm ($(awk -v s="$src" -v t="$total" 'BEGIN { printf "%.2f", s * t / 60 }') beats; if that is wrong, give -b BEATS)"
   # -T is a tempo ratio; crispness 5 suits drums and other sharp attacks.
   rubberband -q -c 5 -T "$(awk -v s="$src" -v d="$bpm" 'BEGIN { printf "%.6f", d / s }')" "$file" "$out" 2>/dev/null ||
@@ -246,7 +287,7 @@ cmd_ls() {
   (cd "$dir" && find . -mindepth 1 -maxdepth 2 \( -name '*.wav' -o -type d \) | sed 's|^\./||' | sort)
 }
 
-[ $# -gt 0 ] || { sed -n '3,18p' "$0" | sed 's/^# \{0,1\}//'; exit 0; }
+[ $# -gt 0 ] || { sed -n '3,19p' "$0" | sed 's/^# \{0,1\}//'; exit 0; }
 command=$1; shift
 case "$command" in
   add) cmd_add "$@" ;;

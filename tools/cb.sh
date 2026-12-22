@@ -42,8 +42,8 @@ samples)
   if command -v cygpath >/dev/null 2>&1; then src=$(cygpath -u "$src"); fi
   "${SSH[@]}" 'rm -rf ~/bramble/inbox && mkdir -p ~/bramble/inbox'
   "${SCP[@]}" -r "$src" "$HOST:bramble/inbox/"
-  # Import every audio file that arrived, then empty the inbox.
-  "${SSH[@]}" "cd ~/bramble/inbox && find . -type f \\( -iname '*.wav' -o -iname '*.flac' -o -iname '*.mp3' -o -iname '*.ogg' -o -iname '*.aif' -o -iname '*.aiff' -o -iname '*.m4a' -o -iname '*.opus' -o -iname '*.aac' -o -iname '*.wv' -o -iname '*.wma' -o -iname '*.caf' -o -iname '*.mp4' \\) -print0 | xargs -0 -r ~/.local/bin/smp add ${dir:+-d $(printf %q "$dir")}; status=\$?; rm -rf ~/bramble/inbox/*; exit \$status"
+  # Import what arrived (a folder keeps its subfolders), then empty the inbox.
+  "${SSH[@]}" "cd ~/bramble/inbox && ~/.local/bin/smp add ${dir:+-d $(printf %q "$dir")} ./*; status=\$?; rm -rf ~/bramble/inbox/*; exit \$status"
   ;;
 shot)
   out=${2:-cb-screen.png}
