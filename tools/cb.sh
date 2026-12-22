@@ -14,8 +14,10 @@ ROOT=$(dirname "$HERE")
 if [ -z "${CB_HOST:-}" ] && [ -f "$ROOT/local.env" ]; then . "$ROOT/local.env"; fi
 HOST=${CB_HOST:-}
 [ -n "$HOST" ] || { echo "cb.sh: set CB_HOST=user@address (or put it into local.env)" >&2; exit 2; }
-SSH=(ssh -o BatchMode=yes -o ConnectTimeout=25 "$HOST")
-SCP=(scp -q -o BatchMode=yes -o ConnectTimeout=25)
+# CB_PORT: the device's ssh port when it is not 22 (also from local.env).
+PORT=${CB_PORT:-22}
+SSH=(ssh -p "$PORT" -o BatchMode=yes -o ConnectTimeout=25 "$HOST")
+SCP=(scp -q -P "$PORT" -o BatchMode=yes -o ConnectTimeout=25)
 
 case "${1:-}" in
 install)
