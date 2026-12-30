@@ -12,13 +12,17 @@
 #include <system_error>
 #include <vector>
 
+#ifndef _WIN32
+#include <unistd.h>
+#endif
+
 namespace fs = std::filesystem;
 
 namespace {
 
 class HostFile : public I_File {
 public:
-  explicit HostFile(std::FILE *file) : file_(file) {}
+  HostFile(std::FILE *file, bool written) : file_(file), written_(written) {}
   ~HostFile() override { Close(); }
 
   int Read(void *ptr, int size) override {
@@ -64,7 +68,17 @@ public:
 
   long Tell() override { return file_ ? std::ftell(file_) : -1; }
   int Error() override { return file_ ? std::ferror(file_) : 1; }
-  bool Sync() override { return file_ && std::fflush(file_) == 0; }
+  // On to the card, not only to the system: the device may lose power at any time.
+  bool Sync() override {
+    if (!file_ || std::fflush(file_) != 0) {
+      return false;
+    }
+#ifdef _WIN32
+    return true;
+#else
+    return !written_ || fsync(fileno(file_)) == 0;
+#endif
+  }
   void Dispose() override { delete this; }
 
 protected:
@@ -72,13 +86,15 @@ protected:
     if (!file_) {
       return true;
     }
-    bool ok = std::fclose(file_) == 0;
+    bool ok = Sync();
+    ok = std::fclose(file_) == 0 && ok;
     file_ = nullptr;
     return ok;
   }
 
 private:
   std::FILE *file_;
+  bool written_;
 };
 
 std::string toLower(std::string s) {
@@ -173,13 +189,32 @@ FileHandle HostFileSystem::Open(const char *name, const char *mode) {
     Trace::Error("FILESYSTEM: Cannot open file:%s (mode:%s)", name, mode);
     return FileHandle();
   }
-  return MakeFileHandle(new HostFile(file));
+  return MakeFileHandle(new HostFile(file, *mode != 'r' || plus));
 }
 
 bool HostFileSystem::ListDirectory(const char *absoluteDir,
                                    etl::ivector<FileSystemEntry> *entries,
                                    const char *filter, bool directoriesOnly,
                                    bool includeHidden) {
+  size_t total = 0;
+  if (!ListDirectoryPage(absoluteDir, entries, filter, directoriesOnly,
+                         includeHidden, 0, total)) {
+    return false;
+  }
+  if (total > entries->size()) {
+    SetLastListDirectoryStatus(DirectoryListStatus::Truncated);
+    return false;
+  }
+  return true;
+}
+
+// The entries from number `offset` on, as many as fit; totalMatches counts all.
+bool HostFileSystem::ListDirectoryPage(const char *absoluteDir,
+                                       etl::ivector<FileSystemEntry> *entries,
+                                       const char *filter, bool directoriesOnly,
+                                       bool includeHidden, size_t offset,
+                                       size_t &totalMatches) {
+  totalMatches = 0;
   SetLastListDirectoryStatus(DirectoryListStatus::Ok);
   if (entries == nullptr) {
     SetLastListDirectoryStatus(DirectoryListStatus::Error);
@@ -233,9 +268,8 @@ bool HostFileSystem::ListDirectory(const char *absoluteDir,
         toLower(name).find(lowerFilter) == std::string::npos) {
       continue;
     }
-    if (entries->full()) {
-      SetLastListDirectoryStatus(DirectoryListStatus::Truncated);
-      return false;
+    if (totalMatches++ < offset || entries->full()) {
+      continue;
     }
     FileSystemEntry out;
     out.name = name.c_str();
@@ -309,4 +343,26 @@ bool HostFileSystem::MoveFile(const char *srcFilename,
   }
   fs::rename(src, dst, ec);
   return !ec;
+}
+
+bool HostFileSystem::RenameDir(const char *srcPath, const char *destPath) {
+  fs::path src;
+  std::error_code ec;
+  return resolve(srcPath, src) && fs::is_directory(src, ec) &&
+         MoveFile(srcPath, destPath);
+}
+
+bool HostFileSystem::GetFreeSpaceBytes(const char *path, uint64_t &bytes) {
+  bytes = 0;
+  fs::path resolved;
+  std::error_code ec;
+  if (!resolve(path, resolved)) {
+    return false;
+  }
+  const fs::space_info space = fs::space(resolved, ec);
+  if (ec) {
+    return false;
+  }
+  bytes = space.available;
+  return true;
 }

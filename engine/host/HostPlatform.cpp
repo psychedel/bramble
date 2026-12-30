@@ -3,19 +3,22 @@
 // Free functions the firmware expects from its hardware platform layer.
 
 #include "Adapters/adv/Core/Inc/firmware_info.h"
+#include "Adapters/adv/system/critical_error_message.h"
 #include "Adapters/adv/usb/usb_utils.h"
+#include "Application/Model/FirmwareVersionCode.h"
 #include "HostSystem.h"
 #include "platform.h"
 
 #include <chrono>
+#include <cstdio>
+#include <cstdlib>
 #include <mutex>
 
-// Reported as the firmware version in saved projects ("3.2"). Keep in step
-// with Adapters/adv/Core/Src/main.c of the firmware being built.
+// As Adapters/adv/Core/Src/main.c has it.
 extern "C" const firmware_info_t firmware_info = {
     .magic = 0xC0D31355,
     .length = 0,
-    .version = 0x72030200,
+    .version = FIRMWARE_VERSION,
     .crc32 = 0,
     .type = 0x00006677,
 };
@@ -83,4 +86,15 @@ bool usbHostStartupFailed(void) { return false; }
 void usbHostSetStartupFailed(bool) {}
 uint32_t usbHostMidiDroppedTxCount(void) { return 0; }
 void suppressDwc2OtgInt(void) {}
+}
+
+// The device shows this instead of the tracker and switches itself off.
+extern "C" void critical_error_message(const ErrorBitmap *, const char *title,
+                                       const char *const *lines, size_t count,
+                                       int) {
+  std::fprintf(stderr, "the tracker stopped: %s\n", title ? title : "");
+  for (size_t i = 0; i < count; i++) {
+    std::fprintf(stderr, "  %s\n", lines[i] ? lines[i] : "");
+  }
+  std::_Exit(1);
 }

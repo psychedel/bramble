@@ -6,6 +6,7 @@
 
 #include <cstring>
 #include <fstream>
+#include <string>
 
 #include <fcntl.h>
 #include <linux/fb.h>
@@ -52,6 +53,17 @@ bool Screen::Open(const std::string &path) {
   // Stop the text console from drawing over the picture.
   if (isatty(STDIN_FILENO) && ioctl(STDIN_FILENO, KDSETMODE, KD_GRAPHICS) == 0) {
     gTty = STDIN_FILENO;
+  } else {
+    // Started from tmux or over ssh: the console in front is not ours, and the
+    // kernel asks for a capability then (tools/cb.sh install gives it).
+    std::string name;
+    std::getline(std::ifstream("/sys/class/tty/tty0/active"), name);
+    const int tty = open(("/dev/" + name).c_str(), O_RDWR | O_NOCTTY | O_CLOEXEC);
+    if (tty >= 0 && ioctl(tty, KDSETMODE, KD_GRAPHICS) == 0) {
+      gTty = tty;
+    } else if (tty >= 0) {
+      close(tty);
+    }
   }
   return true;
 }

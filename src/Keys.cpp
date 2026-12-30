@@ -277,9 +277,12 @@ const Binding *bindingFor(uint16_t code) {
 }
 
 uint16_t codeForButton(int button) {
-  for (const Binding &b : bindings()) {
-    if (b.act == Act::Button && b.value == button) {
-      return b.code;
+  // One that is no letter if there is any: it means the same in text mode.
+  for (const bool letters : {false, true}) {
+    for (const Binding &b : bindings()) {
+      if (b.act == Act::Button && b.value == button && (letters || textModeChar(b.code) == 0)) {
+        return b.code;
+      }
     }
   }
   return 0;

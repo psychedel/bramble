@@ -14,36 +14,38 @@
 
 #include "HostWindow.h"
 
-#include "Application/Model/Config.h"
-#include "Foundation/Variables/WatchedVariable.h"
 #include "System/RemoteUI/RemoteUIProtocol.h"
 #include "System/System/System.h"
 #include "UIFramework/SimpleBaseClasses/GUIWindow.h"
-#include "display.h"
+#include "Adapters/adv/display/display.h"
 
 HostWindow *HostWindow::instance_ = nullptr;
 
 HostWindow::HostWindow(GUICreateWindowParams &) {
   instance_ = this;
-  Config *config = Config::GetInstance();
-  if (Variable *font = config->FindVariable(FourCC::VarUIFont)) {
-    display_set_font_index(static_cast<uint8_t>(font->GetInt()));
-  }
 }
 
 void HostWindow::DrawChar(const char c, const GUIPoint &pos,
                           const GUITextProperties &p) {
-  // The UI addresses text in units of 8, a leftover from 8x8 pixel fonts.
-  display_set_cursor(static_cast<uint8_t>(pos._x / 8),
-                     static_cast<uint8_t>(pos._y / 8));
-  display_putc(c, p.invert_);
+  if (pos._x < 0 || pos._y < 0 || pos._x > 255 || pos._y > 255) {
+    return;
+  }
+  const uint8_t x = static_cast<uint8_t>(pos._x), y = static_cast<uint8_t>(pos._y);
+  if (display_target()) {
+    display_draw_overlay_char(x, y, c, p.invert_);
+  } else {
+    display_putc_region(p.region_, x, y, c, p.invert_);
+  }
 }
 
 void HostWindow::DrawString(const char *string, const GUIPoint &pos,
                             const GUITextProperties &p, bool) {
-  display_set_cursor(static_cast<uint8_t>(pos._x),
-                     static_cast<uint8_t>(pos._y));
-  display_print(string, p.invert_);
+  if (string == nullptr) {
+    return;
+  }
+  for (GUIPoint cell(pos); *string; ++cell._x) {
+    DrawChar(*string++, cell, p);
+  }
 }
 
 void HostWindow::DrawRect(GUIRect &r) {

@@ -149,6 +149,8 @@ public:
   // keyboard octave) or kKeyDelete / kKeyBackspace. What it does depends on
   // the field under the cursor; keys a screen has no use for are ignored.
   void KeyDown(int key);
+  // A name is being entered: letters, digits, space and backspace go into it.
+  bool EnteringName() const;
   // The same key let go. A note typed in a note column sounds until then, so
   // every KeyDown needs its KeyUp.
   void KeyUp(int key);

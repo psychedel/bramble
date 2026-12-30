@@ -7,7 +7,7 @@
 #include "HostSystem.h"
 #include "HostTimer.h"
 #include "HostWindow.h"
-#include "display.h"
+#include "HostDisplay.h"
 #include "platform.h"
 
 #include "Adapters/adv/system/advSamplePool.h"
@@ -18,12 +18,14 @@
 #include "Application/Persistency/PersistenceConstants.h"
 #include "Application/Persistency/PersistencyService.h"
 #include "Application/Player/Player.h"
+#include "Application/Views/ModalDialogs/KeyboardModalView.h"
 #include "Application/Views/ViewData.h"
 #include "Services/Midi/MidiService.h"
 #include "System/FileSystem/FileSystem.h"
 
 #include <cstdio>
 #include <cstring>
+#include <fstream>
 #include <mutex>
 
 namespace pt {
@@ -60,6 +62,32 @@ Player *loadedPlayer() {
     return nullptr;
   }
   return player;
+}
+
+// Power lost while the autosave was written leaves it empty or cut short, and
+// the firmware then opens the project no more. It opens what was saved last if
+// there is no autosave; what is left of this one stays beside it.
+void putBrokenAutosaveAside(const std::string &project) {
+  const auto folder = gFileSystem->Root() / "projects" / project;
+  const auto file = folder / "autosave.dat";
+  std::error_code ec;
+  if (!std::filesystem::exists(file, ec) ||
+      !std::filesystem::exists(folder / PROJECT_DATA_FILE, ec)) {
+    return;
+  }
+  std::ifstream in(file, std::ios::binary | std::ios::ate);
+  const std::streamoff size = in.tellg();
+  const std::streamoff tail = size < 64 ? size : 64;
+  std::string end(static_cast<size_t>(tail < 0 ? 0 : tail), '\0');
+  in.seekg(size - tail);
+  in.read(end.data(), tail);
+  if (end.find("</PICOTRACKER>") != std::string::npos ||
+      end.find("<PICOTRACKER/>") != std::string::npos) {
+    return;
+  }
+  in.close();
+  std::filesystem::rename(file, folder / "bramble.autosave-broken", ec);
+  std::fprintf(stderr, "the autosave of %s is broken: opening what was saved last\n", project.c_str());
 }
 
 } // namespace
@@ -119,6 +147,12 @@ bool Engine::Boot(const BootOptions &options, std::string *error) {
   gAudio->Init();
 
   booted_ = true;
+  if (!options.readOnly) {
+    // All of them now: the tracker's own project browser loads without asking here.
+    for (const std::string &project : ListProjects()) {
+      putBrokenAutosaveAside(project);
+    }
+  }
   return true;
 }
 
@@ -353,6 +387,11 @@ void Engine::KeyDown(int key) {
   if (windowCreated_) {
     HostWindow::Instance()->KeyDown(key);
   }
+}
+
+bool Engine::EnteringName() const {
+  Guard guard(gLock);
+  return windowCreated_ && KeyboardModalView::IsOpen();
 }
 
 void Engine::KeyUp(int key) {

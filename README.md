@@ -54,9 +54,9 @@ and for the emulator test `qemu-user-static` with binfmt.
 The engine is compiled from a checkout of the firmware, which is not part of
 this repository. Put it beside this one (or point `PT_FIRMWARE` at it):
 
-    git clone https://github.com/xiphonics/advance-firmware
+    git clone https://github.com/maks/advance-firmware
     cd advance-firmware
-    git checkout v3.2.1
+    git checkout v4.0-beta1
     git apply /path/to/bramble/engine/firmware-keyboard.patch
 
 Then, in this repository:
@@ -115,6 +115,9 @@ Advance projects are a subset of what Bramble works with:
   never changes. Whatever is specific to Bramble lives in separate files
   beside it in the project folder, named `bramble.*`, which the Advance does
   not look at.
+- This build is on a beta of firmware 4.0. A project that uses what is new in
+  it (the multisample and streaming instruments, the master effects) does not
+  play the same on an Advance with firmware 3.
 - Going back: a project that uses nothing of its own opens on the Advance as
   it is. Otherwise export bakes the extras into what the Advance can play
   (a part rendered to a sample, for instance) and checks that the samples and

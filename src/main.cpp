@@ -212,6 +212,14 @@ int main(int argc, char **argv) {
       setLed(0, 0, 0);
     }
   };
+  auto setTextMode = [&](bool on) {
+    textMode = on;
+    showTextMode();
+    std::memset(keyButton, 0, sizeof(keyButton));
+    held = 0;
+    pageDirty = true;
+  };
+  bool naming = false;
   bool shownAudio = false;
   uint32_t shownGeneration = ~0u;
   int uiFrames = 0;
@@ -284,11 +292,7 @@ int main(int argc, char **argv) {
         }
       } else if (binding != nullptr && binding->act == Act::TextMode) {
         if (ev.down) {
-          textMode = !textMode;
-          showTextMode();
-          std::memset(keyButton, 0, sizeof(keyButton));
-          held = 0;
-          pageDirty = true;
+          setTextMode(!textMode);
         }
       } else {
         // In text mode the letters type; arrows from the trackpad, ENTER and
@@ -336,6 +340,11 @@ int main(int argc, char **argv) {
       }
       uiFrames++;
       engine.UiFrame();
+      // The dialog for a name turns text mode on by itself, and off again.
+      if (engine.EnteringName() != naming) {
+        naming = !naming;
+        setTextMode(naming);
+      }
 
       if (now - lastStatus >= std::chrono::seconds(1)) {
         lastStatus = now;

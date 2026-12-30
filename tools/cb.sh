@@ -27,6 +27,8 @@ install)
     gunzip -c /tmp/bramble-aarch64.gz > ~/bramble/bramble.new
     chmod +x ~/bramble/bramble.new
     mv ~/bramble/bramble.new ~/bramble/bramble
+    # to keep the text console quiet also when started from tmux or over ssh
+    sudo -n setcap cap_sys_tty_config+ep ~/bramble/bramble 2>/dev/null || echo "note: no setcap, start bramble on the console itself"
     tr -d "\r" < /tmp/smp > ~/.local/bin/smp
     chmod +x ~/.local/bin/smp
     printf "%s\n" "#!/bin/sh" "# The tracker. Extra arguments go to bramble (a project name, --audio none, ...)." \

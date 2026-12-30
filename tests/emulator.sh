@@ -69,7 +69,15 @@ check "opening a project and leaving changes nothing in it" "$(diff -r sd.before
 STRANGE=$(find sd/projects -mindepth 2 -maxdepth 2 ! -name autosave.dat ! -name ptsav.dat ! -name samples ! -name 'bramble.*' | head -3)
 check "a project holds only the firmware's files${STRANGE:+ (found $STRANGE)}" "$( [ -z "$STRANGE" ] && echo ok)"
 
-# 4. The key layout as a file.
+# 4. An autosave cut short by a power loss must not lock its project.
+P=$(ls -A sd/projects | head -1); cp "sd/projects/$P/autosave.dat" whole.dat
+for left in 0 500; do
+  head -c $left whole.dat > "sd/projects/$P/autosave.dat"
+  timeout 60 "$B" "$T/sd" "$P" --audio none --fb none --input none --script "wait quit" > log 2>&1
+  check "a project opens although its autosave was cut to $left bytes" "$( [ $? -eq 0 ] && grep -q 'is broken' log && [ "$(stat -c %s "sd/projects/$P/bramble.autosave-broken")" = $left ] && echo ok)"
+done
+
+# 5. The key layout as a file.
 "$B" --print-keys > keys.conf
 printf 'A  page  as A\nalt+V  none\n' >> keys.conf
 timeout 60 "$B" "$T/sd" - --audio none --fb none --input none --keys keys.conf --script "wait quit" > log 2>&1

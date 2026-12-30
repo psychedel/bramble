@@ -54,6 +54,9 @@ endforeach()
 list(FILTER FW_SOURCES EXCLUDE REGEX
   "/(OpalInstrument|GUIBitmap|T_Factory|T_Singleton)\\.cpp$")
 
+# The engine has its own reader for streamed samples (host/HostStream.cpp).
+list(FILTER FW_SOURCES EXCLUDE REGEX "/SampleStreamService\\.cpp$")
+
 list(APPEND FW_SOURCES
   ${FW}/Application/AppWindow.cpp
   ${FW}/Application/Commands/ApplicationCommandDispatcher.cpp
@@ -62,6 +65,8 @@ list(APPEND FW_SOURCES
   # it keeps the 32 MiB + 16 MiB sample budget identical to the device.
   ${FW}/Adapters/adv/system/advSamplePool.cpp
   ${FW}/Adapters/adv/system/assets/error_bitmaps.c
+  ${FW}/Adapters/adv/display/text_fonts.c
+  ${FW}/Adapters/adv/display/pixel_targets.c
   ${FW}/Externals/braids/analog_oscillator.cc
   ${FW}/Externals/braids/digital_oscillator.cc
   ${FW}/Externals/braids/macro_oscillator.cc
@@ -75,6 +80,7 @@ list(APPEND FW_SOURCES
   ${FW}/Externals/TinyXML2/tinyxml2_printer_only.cpp
   ${FW}/Externals/TinyXML2/tinyxml2adapter.cpp
   ${FW}/Externals/yxml/yxml.c
+  ${FW}/Externals/miniz/miniz.c
 )
 
 # --- host adapter -----------------------------------------------------------
@@ -86,6 +92,7 @@ set(HOST_SOURCES
   host/HostMidi.cpp
   host/HostPlatform.cpp
   host/HostRecord.cpp
+  host/HostStream.cpp
   host/HostSystem.cpp
   host/HostTimer.cpp
   host/HostWindow.cpp
@@ -94,16 +101,18 @@ set(HOST_SOURCES
 
 add_library(ptcore STATIC ${FW_SOURCES} ${HOST_SOURCES})
 
+# See shims/Adapters/adv/system/boardRevision.h.
+set_source_files_properties(${FW}/Adapters/adv/system/advSamplePool.cpp PROPERTIES
+  COMPILE_OPTIONS "-include;${CMAKE_CURRENT_LIST_DIR}/shims/Adapters/adv/system/boardRevision.h")
+
 target_include_directories(ptcore
   PUBLIC
     ${CMAKE_CURRENT_LIST_DIR}/include
   PRIVATE
     # Shims must come first: they shadow hardware headers (platform.h, tim.h,
-    # display.h, record.h) that firmware files include by path.
+    # record.h) that firmware files include by path.
     ${CMAKE_CURRENT_LIST_DIR}/shims
     ${CMAKE_CURRENT_LIST_DIR}/shims/Adapters/adv/platform
-    ${CMAKE_CURRENT_LIST_DIR}/shims/Adapters/adv/display
-    ${CMAKE_CURRENT_LIST_DIR}/shims/Adapters/adv/audio
     ${CMAKE_CURRENT_LIST_DIR}/host
     ${CMAKE_SOURCE_DIR}/src
     ${FW}
@@ -111,6 +120,7 @@ target_include_directories(ptcore
     ${FW}/Externals
     ${FW}/Externals/SRC/include
     ${FW}/Externals/etl/include
+    ${FW}/Externals/TinyXML2
     ${FW}/Adapters/adv/system
     ${FW}/Application
     ${FW}/Application/Model

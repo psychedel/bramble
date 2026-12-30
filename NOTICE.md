@@ -32,6 +32,7 @@ together with the firmware's own `LICENSE`, `LICENSING.md` and `LICENSES/`.
   licences of the files it changes (BSD-3-Clause AND GPL-3.0-only); the one
   file it adds, `KeyInput.h`, is GPL-3.0-only.
 - `src/font6x10.h` - the 6x10 font of the X11 misc-fixed family, public domain.
+- `src/font4x6.h` - the 4x6 font of the same family, public domain.
 - `src/font8x8_basic.h` - font8x8 by Daniel Hepper, based on work by Marcel
   Sondaar and on IBM's public domain VGA fonts, public domain.
 

@@ -4,6 +4,8 @@
 #include "Services/Audio/AudioConstants.h"
 #include "Services/Audio/AudioOutDriver.h"
 
+#include <utility>
+
 HostAudioDriver::HostAudioDriver(AudioSettings &settings)
     : AudioDriver(settings) {
   isPlaying_ = false;
@@ -42,6 +44,13 @@ int HostAudioDriver::RenderTick(const int16_t **frames) {
   const int frameCount = buffer.size_ / (2 * static_cast<int>(sizeof(short)));
   buffer.empty_ = true;
   renderedFrames_ += static_cast<uint64_t>(frameCount);
+
+  // The Advance's output is wired left for right, and the firmware renders for
+  // that (AudioVoice::processPan). Turn it back, to hear what it plays there.
+  int16_t *samples = reinterpret_cast<int16_t *>(buffer.buffer_);
+  for (int i = 0; i < frameCount; i++) {
+    std::swap(samples[2 * i], samples[2 * i + 1]);
+  }
 
   if (frames) {
     *frames = reinterpret_cast<const int16_t *>(buffer.buffer_);
